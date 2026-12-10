@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Dino Runner mit Shop</title>
+<meta name="claude:search" content="Ein Dino-Runner-Spiel im Stil des Chrome-Dino-Spiels. Man springt über Kakteen und Vögel, sammelt anhand der Punkte Münzen und kauft im Shop neue Dinos, die höher springen. Mit den Münzen lässt sich außerdem eine eigene Stadt aufbauen. Spielstand wird im Browser gespeichert.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f7f7f7;--fg:#333;--card:#fff;--line:#ddd;--accent:#2a7de1;--gold:#e0a800;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1c1e;--fg:#e8e8e8;--card:#2a2a2d;--line:#444;--accent:#5aa2ff;--gold:#ffc933}}
+:root[data-theme="dark"]{--bg:#1c1c1e;--fg:#e8e8e8;--card:#2a2a2d;--line:#444;--accent:#5aa2ff;--gold:#ffc933}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:16px}
+h1{font-size:1.4rem;margin:0 0 10px}
+h2{font-size:1.1rem;margin:24px 0 10px}
+.hud{display:flex;justify-content:space-between;gap:8px;font-weight:700;font-variant-numeric:tabular-nums;padding:8px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px 10px 0 0;flex-wrap:wrap}
+.hud .coin{color:var(--gold)}
+.stage{position:relative;border:1px solid var(--line);border-top:0;border-radius:0 0 10px 10px;overflow:hidden;background:var(--card);touch-action:manipulation}
+canvas{display:block;width:100%;height:auto}
+#msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-weight:700;background:rgba(0,0,0,.08);cursor:pointer;gap:6px;padding:10px}
+#msg small{font-weight:400;opacity:.8}
+.shop{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center;font-size:.9rem}
+.item.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.item canvas{margin:0 auto 6px;width:60px;height:70px}
+.item b{display:block}
+.item span{display:block;opacity:.8;font-size:.8rem;min-height:2.4em}
+button{margin-top:6px;width:100%;padding:8px;border:0;border-radius:8px;background:var(--accent);color:#fff;font-weight:700;font-size:.9rem;cursor:pointer}
+button:disabled{background:var(--line);color:var(--fg);opacity:.6;cursor:default}
+.cinfo{margin:0 0 8px;opacity:.85}.palette{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}.pal{margin:0;background:var(--card);color:var(--fg);border:1px solid var(--line);line-height:1.3}.pal.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}.city{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:10px;padding:8px;background:#5fa55a;border-radius:10px}.plot{aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:clamp(20px,6vw,40px);background:rgba(255,255,255,.25);border-radius:6px;cursor:pointer;user-select:none}
+</style>
+</head>
+<body>
+<main>
+<h1>🦖 Dino Runner</h1>
+<div class="hud"><span>Punkte: <span id="score">0</span></span><span>Rekord: <span id="best">0</span></span><span class="coin">🪙 Runde: +<span id="gain">0</span></span><span class="coin">🪙 Münzen: <span id="coins">0</span></span></div>
+<div class="stage"><canvas id="c" width="800" height="300"></canvas>
+<div id="msg"><div>Leertaste, ↑ oder Tippen zum Starten</div><small>Alle 5 Punkte gibt es 1 Münze</small></div></div>
+<h2>Dino-Shop</h2>
+<div class="shop" id="shop"></div>
+<h2>Deine Stadt</h2>
+<p class="cinfo" id="cinfo"></p>
+<div class="palette" id="pal"></div>
+<div class="city" id="city"></div>
+</main>
+<script>
+var DINOS=[
+{id:"d0",name:"Klassik",color:"#535353",jump:1,price:0,desc:"Normaler Sprung"},
+{id:"d1",name:"Grüni",color:"#3fa34d",jump:1.15,price:40,desc:"Springt 15 % höher"},
+{id:"d2",name:"Blauer Blitz",color:"#2a7de1",jump:1.3,price:120,desc:"Springt 30 % höher"},
+{id:"d3",name:"Lila Titan",color:"#8e44ad",jump:1.5,price:300,desc:"Springt 50 % höher"},
+{id:"d4",name:"Goldener König",color:"#e0a800",jump:1.5,price:700,desc:"Doppelsprung in der Luft!",dbl:true}
+];
+var save={coins:0,owned:["d0"],sel:"d0",best:0};
+try{var s=JSON.parse(localStorage.getItem("dinoSave"));if(s&&s.owned)save=s;}catch(e){}
+if(!save.city)save.city=[];while(save.city.length<24)save.city.push(null);
+function persist(){try{localStorage.setItem("dinoSave",JSON.stringify(save));}catch(e){}}
+var C=document.getElementById("c"),ctx=C.getContext("2d"),W=800,H=300,G=250;
+var $=function(i){return document.getElementById(i)};
+function cur(){return DINOS.filter(function(d){return d.id===save.sel})[0]}
+function drawDino(c,x,y,col,f,dead){
+ c.fillStyle=col;
+ c.fillRect(x,y+18,12,8);c.fillRect(x+10,y+14,24,22);c.fillRect(x+22,y,22,18);c.fillRect(x+30,y+18,6,6);
+ var a=f%2;c.fillRect(x+12,y+36,7,a?12:8);c.fillRect(x+25,y+36,7,a?8:12);
+ c.fillStyle="#fff";c.fillRect(x+34,y+3,6,6);c.fillStyle="#000";c.fillRect(x+37,y+5,3,3);
+ if(dead){c.fillStyle="#000";c.fillRect(x+34,y+3,6,6);}
+}
+function renderShop(){
+ var h="";
+ DINOS.forEach(function(d){
+  var own=save.owned.indexOf(d.id)>-1,sel=save.sel===d.id,btn;
+  if(sel)btn='<button disabled>Ausgewählt</button>';
+  else if(own)btn='<button data-a="sel" data-id="'+d.id+'">Auswählen</button>';
+  else btn='<button data-a="buy" data-id="'+d.id+'"'+(save.coins<d.price?" disabled":"")+'>🪙 '+d.price+' kaufen</button>';
+  h+='<div class="item'+(sel?" sel":"")+'"><canvas width="60" height="70" data-c="'+d.id+'"></canvas><b>'+d.name+'</b><span>'+d.desc+'</span>'+btn+'</div>';
+ });
+ $("shop").innerHTML=h;
+ DINOS.forEach(function(d){var cv=document.querySelector('canvas[data-c="'+d.id+'"]');drawDino(cv.getContext("2d"),8,8,d.color,0,false);});
+ $("coins").textContent=save.coins;$("best").textContent=save.best;renderCity();
+}
+$("shop").addEventListener("click",function(e){
+ var b=e.target.closest("button");if(!b||b.disabled)return;
+ var d=DINOS.filter(function(z){return z.id===b.dataset.id})[0];
+ if(b.dataset.a==="buy"&&save.coins>=d.price){save.coins-=d.price;save.owned.push(d.id);save.sel=d.id;}
+ else if(b.dataset.a==="sel")save.sel=d.id;
+ persist();renderShop();
+});
+var st="ready",y=G,vy=0,used2=false,obs=[],speed=6,dist=0,frame=0,score=0,lastT=0,overAt=0,fg="#333";
+function reset(){y=G;vy=0;used2=false;obs=[];speed=6;dist=0;score=0;st="run";$("msg").style.display="none";$("gain").textContent=0;}
+function jump(){
+ if(st==="ready"){reset();return;}
+ if(st==="over"){if(performance.now()-overAt>400)reset();return;}
+ var d=cur(),v=12.5*d.jump;
+ if(y>=G){vy=-v;used2=false;}
+ else if(d.dbl&&!used2){vy=-v*0.9;used2=true;}
+}
+function end(){
+ st="over";overAt=performance.now();
+ var bonus=cityIncome();var gain=Math.floor(score/5)+bonus;save.coins+=gain;if(score>save.best)save.best=score;persist();renderShop();
+ $("msg").innerHTML='<div>Game Over – '+score+' Punkte</div><div class="coin" style="color:var(--gold)">+'+gain+' Münzen 🪙'+(bonus?' (Stadt: +'+bonus+')':'')+'</div><small>Leertaste oder Tippen für neue Runde</small>';
+ $("msg").style.display="flex";
+}
+function spawn(){
+ var last=obs[obs.length-1];
+ if(last&&last.x>W-(260+Math.random()*260+speed*14))return;
+ if(score>150&&Math.random()<0.3)obs.push({x:W+20,w:34,h:22,top:G-22-18-Math.random()*14,bird:true});
+ else{var n=1+(Math.random()<0.3?1:0),w=18*n+4,h=34+Math.random()*22;obs.push({x:W+20,w:w,h:h,top:G-h,n:n});}
+}
+function loop(t){
+ var dt=Math.min((t-lastT)/16.67,3);lastT=t;
+ fg=getComputedStyle(document.documentElement).getPropertyValue("--fg").trim()||"#333";
+ if(st==="run"){
+  frame+=dt;speed=6+score/120;dist+=speed*dt;score=Math.floor(dist/10);
+  vy+=0.65*dt;y+=vy*dt;if(y>=G){y=G;vy=0;}
+  spawn();
+  obs.forEach(function(o){o.x-=speed*dt;});
+  obs=obs.filter(function(o){return o.x+o.w>-10;});
+  var dx=62,dw=30,dtop=y-44,dbot=y;
+  for(var i=0;i<obs.length;i++){var o=obs[i];
+   if(dx+dw>o.x+3&&dx<o.x+o.w-3&&dbot-4>o.top+3&&dtop+4<o.top+o.h){end();break;}}
+  $("score").textContent=score;$("gain").textContent=Math.floor(score/5);
+ }
+ ctx.clearRect(0,0,W,H);
+ ctx.fillStyle=fg;ctx.fillRect(0,G+2,W,2);
+ for(var k=0;k<14;k++){ctx.fillRect(((k*97-dist*1)%W+W)%W,G+10+(k%3)*8,8+(k%4)*4,2);}
+ obs.forEach(function(o){
+  if(o.bird){ctx.fillRect(o.x,o.top+8,o.w,8);ctx.fillRect(o.x+6,o.top+(Math.floor(frame/6)%2?0:14),14,8);ctx.fillRect(o.x-6,o.top+10,8,4);}
+  else{for(var j=0;j<o.n;j++){var cx=o.x+j*18;ctx.fillRect(cx+6,o.top,8,o.h);ctx.fillRect(cx,o.top+10,6,5);ctx.fillRect(cx,o.top+10,3,14);ctx.fillRect(cx+14,o.top+14,6,5);ctx.fillRect(cx+17,o.top+14,3,12);}}
+ });
+ drawDino(ctx,50,y-48,cur().color,y<G?0:Math.floor(frame/5),st==="over");
+ requestAnimationFrame(loop);
+}
+document.addEventListener("keydown",function(e){
+ if(e.code==="Space"||e.code==="ArrowUp"||e.key==="ArrowUp"||e.key===" "){if(e.repeat){e.preventDefault();return;}if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();e.preventDefault();jump();}
+});
+$("msg").addEventListener("pointerdown",function(){window.focus();jump();});
+C.addEventListener("pointerdown",function(){window.focus();jump();});
+var BUILD=[
+{id:"b1",e:"🏠",name:"Haus",price:20,inc:1},
+{id:"b2",e:"🌳",name:"Baum",price:10,inc:0},
+{id:"b3",e:"🏪",name:"Laden",price:60,inc:3},
+{id:"b4",e:"🏭",name:"Fabrik",price:150,inc:8},
+{id:"b5",e:"🏫",name:"Schule",price:250,inc:14},
+{id:"b6",e:"🏟️",name:"Stadion",price:500,inc:30},
+{id:"b7",e:"🏰",name:"Schloss",price:1000,inc:70}
+];
+var selB="b1";
+function bd(id){return BUILD.filter(function(z){return z.id===id})[0]}
+function cityIncome(){return save.city.reduce(function(a,id){var d=id&&bd(id);return a+(d?d.inc:0)},0)}
+function renderCity(){
+ var h="";
+ BUILD.forEach(function(b){h+='<button class="pal'+(selB===b.id?' on':'')+'" data-b="'+b.id+'">'+b.e+' '+b.name+'<br><small>🪙 '+b.price+(b.inc?' · +'+b.inc+'/Runde':' · Deko')+'</small></button>';});
+ h+='<button class="pal'+(selB==="x"?' on':'')+'" data-b="x">🔨 Abriss<br><small>50 % zurück</small></button>';
+ $("pal").innerHTML=h;
+ var g="",n=0;
+ save.city.forEach(function(id,i){var b=id&&bd(id);if(b)n++;g+='<div class="plot" data-i="'+i+'">'+(b?b.e:"")+'</div>';});
+ $("city").innerHTML=g;
+ $("cinfo").textContent="Wähle ein Gebäude und tippe auf ein freies Feld. Gebäude: "+n+" / 24 · Einkommen: +"+cityIncome()+" Münzen pro Runde";
+}
+$("pal").addEventListener("click",function(e){var b=e.target.closest("button");if(!b)return;selB=b.dataset.b;renderCity();});
+$("city").addEventListener("click",function(e){
+ var p=e.target.closest(".plot");if(!p)return;
+ var i=+p.dataset.i,old=save.city[i];
+ if(selB==="x"){if(old){save.coins+=Math.floor(bd(old).price/2);save.city[i]=null;}}
+ else if(!old){var d=bd(selB);if(save.coins>=d.price){save.coins-=d.price;save.city[i]=d.id;}}
+ persist();renderShop();
+});
+window.addEventListener("pointerdown",function(){window.focus();});
+window.focus();
+renderShop();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
